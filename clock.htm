@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <!-- iPhone 最佳化：全螢幕、不可縮放、適應 Notch 瀏海 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>iPhone 全螢幕翻頁時鐘</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body, html {
+      width: 100%;
+      height: 100%;
+      background-color: #050505;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    /* --------------------------------------------------
+       1. 防烙印：四向巡航移動 (右 -> 左 -> 上 -> 下)
+       -------------------------------------------------- */
+    @keyframes patrol-burn-in {
+      0%   { transform: translate3d(6vw, 0, 0); }       /* 最右邊 */
+      25%  { transform: translate3d(-6vw, 0, 0); }      /* 最左邊 */
+      50%  { transform: translate3d(0, -6vh, 0); }      /* 最上面 */
+      75%  { transform: translate3d(0, 6vh, 0); }       /* 最下面 */
+      100% { transform: translate3d(6vw, 0, 0); }       /* 回到最右邊 (循環) */
+    }
+
+    #clock-wrapper {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      /* 60秒平滑移動完成一圈循環 */
+      animation: patrol-burn-in 60s ease-in-out infinite;
+      will-change: transform;
+    }
+
+    /* --------------------------------------------------
+       2. 頂部日期與農曆資訊
+       -------------------------------------------------- */
+    #date-header {
+      font-weight: 600;
+      color: #999999;
+      letter-spacing: 2px;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    /* --------------------------------------------------
+       3. 時鐘卡片容器 (滿版 80% 尺寸縮放)
+       -------------------------------------------------- */
+    .cards-container {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 翻頁卡片主體 */
+    .flip-card {
+      position: relative;
+      background: #121212;
+      border-radius: 18px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.9);
+      font-weight: 800;
+      color: #f5f5f5;
+      perspective: 1000px;
+      border: 1px solid #252525;
+    }
+
+    /* --- 直螢幕模式 (Portrait) 尺寸優化 --- */
+    @media (orientation: portrait) {
+      .cards-container { gap: 8px; }
+      .flip-card {
+        width: 27vw;
+        height: 38vw;
+        font-size: 24vw;
+        border-radius: 12px;
+      }
+      .colon {
+        font-size: 14vw;
+        margin: 0 -2px;
+      }
+      #date-header {
+        font-size: 3.8vw;
+        margin-bottom: 25px;
+      }
+    }
+
+    /* --- 橫螢幕模式 (Landscape) 滿版 80% 放大優化 --- */
+    @media (orientation: landscape) {
+      .cards-container { gap: 16px; }
+      .flip-card {
+        width: 25vw;
+        height: 60vh;
+        font-size: 38vh;
+        border-radius: 20px;
+      }
+      .colon {
+        font-size: 18vh;
+        margin: 0 -4px;
+      }
+      #date-header {
+        font-size: 3.8vh;
+        margin-bottom: 3.5vh;
+      }
+    }
+
+    /* 卡片半面容器 */
+    .half {
+      position: absolute;
+      left: 0;
+      width: 100%;
+      height: 50%;
+      overflow: hidden;
+      background: #1c1c1e;
+      box-sizing: border-box;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+
+    .top-half {
+      top: 0;
+      border-top-left-radius: inherit;
+      border-top-right-radius: inherit;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.7);
+    }
+
+    .bottom-half {
+      bottom: 0;
+      border-bottom-left-radius: inherit;
+      border-bottom-right-radius: inherit;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    /* 數字文字對齊 */
+    .digit-num {
+      position: absolute;
+      left: 0;
+      width: 100%;
+      height: 200%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .top-half .digit-num { top: 0; }
+    .bottom-half .digit-num { bottom: 0; }
+
+    /* 3D 翻頁葉片 */
+    .leaf {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 50%;
+      transform-origin: bottom center;
+      transform-style: preserve-3d;
+      z-index: 10;
+    }
+
+    .leaf-front, .leaf-back {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #1c1c1e;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+
+    .leaf-front {
+      border-top-left-radius: inherit;
+      border-top-right-radius: inherit;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.7);
+      transform: rotateX(0deg);
+    }
+
+    .leaf-back {
+      border-bottom-left-radius: inherit;
+      border-bottom-right-radius: inherit;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      transform: rotateX(180deg);
+    }
+
+    .leaf-front .digit-num { top: 0; }
+    .leaf-back .digit-num { bottom: 0; }
+
+    /* 翻頁動畫 */
+    .flip-card.flipping .leaf {
+      animation: flip-down 0.45s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+    }
+
+    @keyframes flip-down {
+      0%   { transform: rotateX(0deg); }
+      100% { transform: rotateX(-180deg); }
+    }
+
+    /* 冒號與提示 */
+    .colon {
+      color: #444;
+      font-weight: bold;
+      animation: blink 2s infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.2; }
+    }
+
+    #fullscreen-hint {
+      position: absolute;
+      bottom: 20px;
+      color: #333;
+      font-size: 12px;
+      letter-spacing: 1px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 主容器 (包含日期與大卡片，執行巡航移動) -->
+  <div id="clock-wrapper">
+
+    <!-- 頂部年月日、農曆與星期小字 -->
+    <div id="date-header">加載中...</div>
+
+    <!-- 滿版翻頁卡片 -->
+    <div class="cards-container">
+      <!-- 小時 -->
+      <div class="flip-card" id="hours">
+        <div class="half top-half"><div class="digit-num">00</div></div>
+        <div class="half bottom-half"><div class="digit-num">00</div></div>
+        <div class="leaf">
+          <div class="leaf-front"><div class="digit-num">00</div></div>
+          <div class="leaf-back"><div class="digit-num">00</div></div>
+        </div>
+      </div>
+
+      <div class="colon">:</div>
+
+      <!-- 分鐘 -->
+      <div class="flip-card" id="minutes">
+        <div class="half top-half"><div class="digit-num">00</div></div>
+        <div class="half bottom-half"><div class="digit-num">00</div></div>
+        <div class="leaf">
+          <div class="leaf-front"><div class="digit-num">00</div></div>
+          <div class="leaf-back"><div class="digit-num">00</div></div>
+        </div>
+      </div>
+
+      <div class="colon">:</div>
+
+      <!-- 秒數 -->
+      <div class="flip-card" id="seconds">
+        <div class="half top-half"><div class="digit-num">00</div></div>
+        <div class="half bottom-half"><div class="digit-num">00</div></div>
+        <div class="leaf">
+          <div class="leaf-front"><div class="digit-num">00</div></div>
+          <div class="leaf-back"><div class="digit-num">00</div></div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div id="fullscreen-hint">點擊螢幕進入全螢幕模式</div>
+
+  <script>
+    // 1. 計算農曆字串
+    function getLunarDateStr(date) {
+      try {
+        const formatter = new Intl.DateTimeFormat('zh-TW-u-ca-chinese', {
+          month: 'long',
+          day: 'numeric'
+        });
+        const parts = formatter.formatToParts(date);
+        let month = '', day = '';
+        for (const p of parts) {
+          if (p.type === 'month') month = p.value;
+          if (p.type === 'day') day = p.value;
+        }
+        return `農曆 ${month}${day}`;
+      } catch (e) {
+        return '';
+      }
+    }
+
+    // 2. 更新頂部日期資訊
+    function updateDateHeader(now) {
+      const year = now.getFullYear();
+      const month = now.getMonth() + 1;
+      const date = now.getDate();
+      
+      const weekDays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+      const weekStr = weekDays[now.getDay()];
+      const lunarStr = getLunarDateStr(now);
+
+      const headerText = `${year}年${month}月${date}日 ${weekStr} | ${lunarStr}`;
+      
+      const dateEl = document.getElementById('date-header');
+      if (dateEl.textContent !== headerText) {
+        dateEl.textContent = headerText;
+      }
+    }
+
+    // 3. 單個卡片無殘影 3D 翻頁處理
+    function flipCard(cardId, newValue) {
+      const card = document.getElementById(cardId);
+      const currentValue = card.dataset.value;
+
+      if (currentValue === newValue) return;
+
+      const topNum = card.querySelector('.top-half .digit-num');
+      const bottomNum = card.querySelector('.bottom-half .digit-num');
+      const leafFrontNum = card.querySelector('.leaf-front .digit-num');
+      const leafBackNum = card.querySelector('.leaf-back .digit-num');
+
+      // 首次載入初始化
+      if (!currentValue) {
+        topNum.textContent = newValue;
+        bottomNum.textContent = newValue;
+        leafFrontNum.textContent = newValue;
+        leafBackNum.textContent = newValue;
+        card.dataset.value = newValue;
+        return;
+      }
+
+      // 動畫衝突保護
+      if (card.classList.contains('flipping')) {
+        card.classList.remove('flipping');
+        const prevNew = card.dataset.pendingValue || newValue;
+        topNum.textContent = prevNew;
+        bottomNum.textContent = prevNew;
+        leafFrontNum.textContent = prevNew;
+        leafBackNum.textContent = prevNew;
+        card.dataset.value = prevNew;
+      }
+
+      card.dataset.pendingValue = newValue;
+
+      topNum.textContent = newValue;
+      bottomNum.textContent = currentValue;
+      leafFrontNum.textContent = currentValue;
+      leafBackNum.textContent = newValue;
+
+      card.classList.add('flipping');
+
+      // 動畫結束同步更新葉片正面，徹底排除舊數字殘留
+      setTimeout(() => {
+        if (card.dataset.pendingValue === newValue) {
+          bottomNum.textContent = newValue;
+          leafFrontNum.textContent = newValue;
+          card.dataset.value = newValue;
+          card.classList.remove('flipping');
+        }
+      }, 450);
+    }
+
+    // 4. 更新時間主流程
+    function updateClock() {
+      const now = new Date();
+      const h = String(now.getHours()).padStart(2, '0');
+      const m = String(now.getMinutes()).padStart(2, '0');
+      const s = String(now.getSeconds()).padStart(2, '0');
+
+      updateDateHeader(now);
+      flipCard('hours', h);
+      flipCard('minutes', m);
+      flipCard('seconds', s);
+    }
+
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    // 點擊進入全螢幕模式
+    const hint = document.getElementById('fullscreen-hint');
+    document.body.addEventListener('click', () => {
+      hint.style.display = 'none';
+      if (document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen();
+      } else if (document.documentElement.webkitRequestFullscreen) {
+        document.documentElement.webkitRequestFullscreen();
+      }
+    });
+  </script>
+</body>
+</html>
